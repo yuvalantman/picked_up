@@ -231,6 +231,7 @@ export const he: typeof en = {
     playerB: "שחקן ב'",
     keepApart: "להפריד",
     keepTogether: "לשמור יחד",
+    showPlayerScores: "הצגת ציוני שחקנים (גלוי רק לך)",
     guestBadge: "אורח/ת",
     reserveBadge: "רזרבה",
   },

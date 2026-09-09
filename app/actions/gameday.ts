@@ -17,15 +17,6 @@ import { upsertRating } from "./rating";
 
 type ParticipantRef = { kind: ParticipantKind; id: string };
 
-async function requireGamedayCreator(gamedayId: string): Promise<{ uid: string; groupId: string }> {
-  const uid = await requireUser();
-  const admin = createAdminClient();
-  const { data } = await admin.from("gamedays").select("creator_id, group_id").eq("id", gamedayId).single();
-  if (!data) throw new Error("Gameday not found");
-  if (data.creator_id !== uid) throw new Error("Only this gameday's creator can do that");
-  return { uid, groupId: data.group_id };
-}
-
 // Defense in depth: confirms every id in `userIds` is actually a member of
 // `groupId` before letting a gameday reference them as a participant/
 // waitlist entry. Server actions are directly callable, not just from this
@@ -98,15 +89,16 @@ export async function createGameday(
   }
 }
 
-// Creator-only (the gameday's OWN creator, not just the group manager) —
-// guests are ephemeral, gameday-scoped, and rated ONLY by whoever added them.
+// Manager-gated (gameday creator OR group owner/co-manager) — same tier as
+// removeGuest below, so whoever can add a guest can also remove them. Guests
+// are ephemeral, gameday-scoped, and rated only by whoever added them.
 export async function addGuest(
   gamedayId: string,
   guest: { name: string; gender: "M" | "F" | null; height_cm: number | null; photo_url: string | null },
   ratingValues: Record<string, number>,
 ): Promise<ActionResult> {
   try {
-    const { uid, groupId } = await requireGamedayCreator(gamedayId);
+    const { uid, groupId } = await requireGamedayManager(gamedayId);
     const admin = createAdminClient();
 
     const { data: group } = await admin.from("groups").select("sport").eq("id", groupId).single();
@@ -171,68 +163,100 @@ export async function addParticipant(gamedayId: string, userId: string): Promise
 // into the vacated slot — including the vacated TEAM slot, if the removed
 // player had one — and the waitlist shifts up (the promoted row is simply
 // deleted; ordering is by added_at, nothing else to renumber).
+// Shared cleanup for removing ANY participant (member or guest) from a
+// gameday: vacates a team slot if they had one, removes them from
+// gameday_participants, then — since only members are ever waitlisted —
+// promotes the waitlist head into the vacated slot (including inheriting
+// the team slot) if there is one. Used by both removeParticipant (member)
+// and removeGuest (guest), so a benched guest's slot gets backfilled from
+// the waitlist exactly like a removed member's would.
+async function detachGamedayParticipant(
+  admin: ReturnType<typeof createAdminClient>,
+  gamedayId: string,
+  kind: ParticipantKind,
+  participantId: string,
+): Promise<void> {
+  const { data: teams } = await admin.from("teams").select("id").eq("gameday_id", gamedayId);
+  const teamIds = (teams ?? []).map((t) => t.id);
+  let vacatedTeamId: string | null = null;
+  let vacatedReserve = false;
+  if (teamIds.length) {
+    const { data: membership } = await admin
+      .from("team_members")
+      .select("team_id, is_reserve")
+      .in("team_id", teamIds)
+      .eq("kind", kind)
+      .eq("participant_id", participantId)
+      .maybeSingle();
+    if (membership) {
+      vacatedTeamId = membership.team_id;
+      vacatedReserve = membership.is_reserve;
+      await admin
+        .from("team_members")
+        .delete()
+        .eq("team_id", membership.team_id)
+        .eq("kind", kind)
+        .eq("participant_id", participantId);
+    }
+  }
+
+  await admin
+    .from("gameday_participants")
+    .delete()
+    .eq("gameday_id", gamedayId)
+    .eq("kind", kind)
+    .eq("participant_id", participantId);
+
+  const { data: waitlistHead } = await admin
+    .from("gameday_waitlist")
+    .select("user_id")
+    .eq("gameday_id", gamedayId)
+    .order("added_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+
+  if (waitlistHead) {
+    await admin.from("gameday_waitlist").delete().eq("gameday_id", gamedayId).eq("user_id", waitlistHead.user_id);
+    await admin
+      .from("gameday_participants")
+      .upsert(
+        { gameday_id: gamedayId, kind: "member", participant_id: waitlistHead.user_id },
+        { onConflict: "gameday_id,kind,participant_id" },
+      );
+    if (vacatedTeamId) {
+      await admin.from("team_members").insert({
+        team_id: vacatedTeamId,
+        kind: "member",
+        participant_id: waitlistHead.user_id,
+        is_reserve: vacatedReserve,
+      });
+    }
+  }
+}
+
 export async function removeParticipant(gamedayId: string, userId: string): Promise<ActionResult> {
   try {
     const { groupId } = await requireGamedayManager(gamedayId);
     const admin = createAdminClient();
+    await detachGamedayParticipant(admin, gamedayId, "member", userId);
+    revalidatePath(`/group/${groupId}/gameday/${gamedayId}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
 
-    const { data: teams } = await admin.from("teams").select("id").eq("gameday_id", gamedayId);
-    const teamIds = (teams ?? []).map((t) => t.id);
-    let vacatedTeamId: string | null = null;
-    let vacatedReserve = false;
-    if (teamIds.length) {
-      const { data: membership } = await admin
-        .from("team_members")
-        .select("team_id, is_reserve")
-        .in("team_id", teamIds)
-        .eq("kind", "member")
-        .eq("participant_id", userId)
-        .maybeSingle();
-      if (membership) {
-        vacatedTeamId = membership.team_id;
-        vacatedReserve = membership.is_reserve;
-        await admin
-          .from("team_members")
-          .delete()
-          .eq("team_id", membership.team_id)
-          .eq("kind", "member")
-          .eq("participant_id", userId);
-      }
-    }
-
-    await admin
-      .from("gameday_participants")
-      .delete()
-      .eq("gameday_id", gamedayId)
-      .eq("kind", "member")
-      .eq("participant_id", userId);
-
-    const { data: waitlistHead } = await admin
-      .from("gameday_waitlist")
-      .select("user_id")
-      .eq("gameday_id", gamedayId)
-      .order("added_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-
-    if (waitlistHead) {
-      await admin.from("gameday_waitlist").delete().eq("gameday_id", gamedayId).eq("user_id", waitlistHead.user_id);
-      await admin
-        .from("gameday_participants")
-        .upsert(
-          { gameday_id: gamedayId, kind: "member", participant_id: waitlistHead.user_id },
-          { onConflict: "gameday_id,kind,participant_id" },
-        );
-      if (vacatedTeamId) {
-        await admin.from("team_members").insert({
-          team_id: vacatedTeamId,
-          kind: "member",
-          participant_id: waitlistHead.user_id,
-          is_reserve: vacatedReserve,
-        });
-      }
-    }
-
+// Manager-only: fully removes a guest from the gameday — vacates their team
+// slot (backfilled from the waitlist, same as removeParticipant), then
+// deletes the gameday_guests row itself, which cascades their
+// gameday_guest_ratings row too. Guests are ephemeral/gameday-scoped, so
+// this is a real delete, not just detaching them from the roster.
+export async function removeGuest(gamedayId: string, guestId: string): Promise<ActionResult> {
+  try {
+    const { groupId } = await requireGamedayManager(gamedayId);
+    const admin = createAdminClient();
+    await detachGamedayParticipant(admin, gamedayId, "guest", guestId);
+    await admin.from("gameday_guests").delete().eq("id", guestId).eq("gameday_id", gamedayId);
     revalidatePath(`/group/${groupId}/gameday/${gamedayId}`);
     return { ok: true };
   } catch (e) {
@@ -420,7 +444,7 @@ async function runGeneration(
   const [{ data: gameday }, { data: participants }, { data: restrictionRows }] = await Promise.all([
     admin.from("gamedays").select("group_id, team_size, groups(sport)").eq("id", gamedayId).single(),
     admin.from("gameday_participants").select("kind, participant_id, added_at").eq("gameday_id", gamedayId),
-    admin.from("gameday_restrictions").select("a_id, b_id").eq("gameday_id", gamedayId).eq("kind", "apart"),
+    admin.from("gameday_restrictions").select("a_id, b_id, kind").eq("gameday_id", gamedayId),
   ]);
   if (!gameday) throw new Error("Gameday not found");
   const groupId = gameday.group_id as string;
@@ -431,7 +455,9 @@ async function runGeneration(
   const guestIds = (participants ?? []).filter((p) => p.kind === "guest").map((p) => p.participant_id);
   const addedAtById = new Map((participants ?? []).map((p) => [p.participant_id, p.added_at as string]));
   const kindById = new Map((participants ?? []).map((p) => [p.participant_id, p.kind as ParticipantKind]));
-  const restrictions = (restrictionRows ?? []).map((r) => [r.a_id, r.b_id] as [string, string]);
+  const restrictions = (restrictionRows ?? []).map(
+    (r) => [r.a_id, r.b_id, r.kind as "apart" | "together"] as [string, string, "apart" | "together"],
+  );
 
   if (memberIds.length + guestIds.length < 2) {
     return { ok: false, error: "Need at least 2 players in this gameday." };

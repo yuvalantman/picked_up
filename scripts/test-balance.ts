@@ -90,6 +90,25 @@ console.log("\n=== Restrictions honored ===");
   assert(res.restrictionViolations === 0, "reported zero restriction violations");
 }
 
+console.log("\n=== 'Together' restrictions honored ===");
+{
+  const players = makePlayers(10, 61);
+  // Force several keep-together pairs, alongside a keep-apart pair, to
+  // confirm both kinds are enforced simultaneously.
+  const restrictions: [string, string, ("apart" | "together")?][] = [
+    ["p0", "p1", "together"],
+    ["p2", "p3", "together"],
+    ["p4", "p5", "apart"],
+  ];
+  const res = balanceTeams(players, 2, restrictions, 4);
+  const sameTeam = (a: string, b: string) =>
+    res.teams.some((t) => t.includes(a) && t.includes(b));
+  assert(sameTeam("p0", "p1"), "p0 and p1 kept on the same team");
+  assert(sameTeam("p2", "p3"), "p2 and p3 kept on the same team");
+  assert(!sameTeam("p4", "p5"), "p4 and p5 kept on different teams");
+  assert(res.restrictionViolations === 0, "reported zero restriction violations");
+}
+
 console.log("\n=== Uneven player counts ===");
 {
   const players = makePlayers(7, 5);

@@ -225,6 +225,7 @@ export const en = {
     playerB: "Player B",
     keepApart: "Keep apart",
     keepTogether: "Keep together",
+    showPlayerScores: "Show player scores (visible only to you)",
     guestBadge: "Guest",
     reserveBadge: "Reserve",
   },

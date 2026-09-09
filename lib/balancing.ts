@@ -18,8 +18,8 @@ export type BalanceResult = {
   restrictionViolations: number; // 0 means all restrictions satisfied
 };
 
-// Big penalty so the optimizer treats keeping a restricted pair apart as far
-// more important than fine-grained balance.
+// Big penalty so the optimizer treats honoring a restriction (apart OR
+// together) as far more important than fine-grained balance.
 const RESTRICTION_PENALTY = 1000;
 
 // Deterministic-ish RNG so a given seed reproduces a layout (re-roll changes
@@ -106,6 +106,7 @@ function cost(
   teams: number[][],
   players: BalancePlayer[],
   restricted: Set<string>,
+  together: [number, number][],
   dims: number,
 ): { cost: number; violations: number } {
   // Per-dimension variance of team averages across teams.
@@ -127,7 +128,7 @@ function cost(
     total += v / means.length;
   }
 
-  // Restriction violations: restricted pair sharing a team.
+  // Restriction violations: "apart" pair sharing a team.
   let violations = 0;
   for (const team of teams) {
     for (let i = 0; i < team.length; i++) {
@@ -136,6 +137,15 @@ function cost(
         const b = players[team[j]].id;
         if (restricted.has(pairKey(a, b))) violations++;
       }
+    }
+  }
+
+  // "Together" violations: a requested pair ending up on DIFFERENT teams.
+  if (together.length) {
+    const teamOf = new Map<number, number>();
+    teams.forEach((team, ti) => team.forEach((pi) => teamOf.set(pi, ti)));
+    for (const [pa, pb] of together) {
+      if (teamOf.get(pa) !== teamOf.get(pb)) violations++;
     }
   }
 
@@ -152,10 +162,11 @@ function optimize(
   initial: number[][],
   players: BalancePlayer[],
   restricted: Set<string>,
+  together: [number, number][],
   dims: number,
 ): { teams: number[][]; cost: number; violations: number } {
   const teams = initial.map((t) => t.slice());
-  let current = cost(teams, players, restricted, dims);
+  let current = cost(teams, players, restricted, together, dims);
 
   let improved = true;
   let guard = 0;
@@ -170,7 +181,7 @@ function optimize(
             const pb = teams[tb][ib];
             teams[ta][ia] = pb;
             teams[tb][ib] = pa;
-            const next = cost(teams, players, restricted, dims);
+            const next = cost(teams, players, restricted, together, dims);
             if (next.cost < current.cost - 1e-9) {
               current = next;
               improved = true;
@@ -190,7 +201,9 @@ function optimize(
 export function balanceTeams(
   players: BalancePlayer[],
   teamSize: number,
-  restrictions: [string, string][],
+  // Third tuple element defaults to "apart" when omitted, so existing
+  // 2-tuple callers (scripts/test-balance.ts) keep working unchanged.
+  restrictions: [string, string, ("apart" | "together")?][],
   seed = 1,
   // Gamedays pass gamedayTeamSizes(...)'s sizes explicitly (reserve-aware,
   // exact team count); omitted, falls back to the round-to-nearest v1
@@ -201,7 +214,19 @@ export function balanceTeams(
   const dims = players[0]?.features.length ?? 0;
   const numTeams = explicitSizes ? explicitSizes.length : teamCountFor(n, teamSize);
   const sizes = explicitSizes ?? teamSizes(n, numTeams);
-  const restricted = new Set(restrictions.map(([a, b]) => pairKey(a, b)));
+  const restricted = new Set(
+    restrictions.filter(([, , kind]) => (kind ?? "apart") === "apart").map(([a, b]) => pairKey(a, b)),
+  );
+  const idToIdx = new Map(players.map((p, i) => [p.id, i]));
+  // "Together" pairs, resolved to player indices once up front (cost() runs
+  // in the hot swap loop, so string lookups per-pair per-call would add up).
+  const together: [number, number][] = [];
+  for (const [a, b, kind] of restrictions) {
+    if (kind !== "together") continue;
+    const ai = idToIdx.get(a);
+    const bi = idToIdx.get(b);
+    if (ai != null && bi != null) together.push([ai, bi]);
+  }
 
   // overall score (mean of features) used to seed a snake draft.
   const overall = players.map((p) =>
@@ -274,8 +299,8 @@ export function balanceTeams(
 
     // Optimize against the (possibly jittered) landscape, then re-score the
     // resulting partition against the TRUE features for fair comparison.
-    const result = optimize(teams, jittered, restricted, dims);
-    const trueScore = cost(result.teams, players, restricted, dims);
+    const result = optimize(teams, jittered, restricted, together, dims);
+    const trueScore = cost(result.teams, players, restricted, together, dims);
     candidates.push({ teams: result.teams, cost: trueScore.cost, violations: trueScore.violations });
   }
 

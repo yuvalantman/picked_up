@@ -127,6 +127,14 @@ export type TeamStrength = {
   // averageScore, which can also be exposed to regular members via the
   // group's display_options.group_strength toggle).
   perParam: Record<string, number>;
+  // Individual player scores (70-100 scale), keyed by participant id (member
+  // or guest). Strictly TRUE-group-manager-only (group creator or promoted
+  // co-manager) — NOT exposed via any regular-member toggle, unlike
+  // averageScore/perParam. This function computes it for any caller; the
+  // page-level Server Component (gameday/[gid]/page.tsx) is responsible for
+  // stripping it to {} before it ever reaches a non-true-manager's props —
+  // never trust a client-side check alone for this.
+  perPlayer: Record<string, number>;
 };
 
 // "Group strength": each of a gameday's generated teams' average score
@@ -205,11 +213,18 @@ export async function getGamedayTeamStrength(gamedayId: string): Promise<TeamStr
       if (own01s.length) perParam[param.key] = scoreToDisplay(own01s.reduce((a, b) => a + b, 0) / own01s.length);
     }
 
+    const perPlayer: Record<string, number> = {};
+    for (const id of ids) {
+      const score01 = aggregates.get(id)?.score01;
+      if (score01 != null) perPlayer[id] = scoreToDisplay(score01);
+    }
+
     return {
       teamId,
       averageScore: scores.length ? scoreToDisplay(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
       playerCount: ids.length,
       perParam,
+      perPlayer,
     };
   });
 }

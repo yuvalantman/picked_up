@@ -27,12 +27,25 @@ export default async function GamedayPage({ params }: { params: Promise<{ id: st
     group.creator_id === profile.id ||
     (playerMeta[profile.id]?.isManager ?? false);
 
+  // Stricter than isManager above: a gameday-only creator who isn't also a
+  // true group manager does NOT qualify — per-player scores are gated to
+  // this tier only, with no regular-member reveal option at all (unlike
+  // group strength below).
+  const isTrueGroupManager = group.creator_id === profile.id || (playerMeta[profile.id]?.isManager ?? false);
+
   // Managers always see it; regular members only if the group's manager
   // turned the display_options.group_strength toggle on. Computed either
   // way above (cheap), but only forwarded to the client when allowed —
   // same "strip before it reaches a non-manager's page" approach used for
   // rating weights.
   const canSeeGroupStrength = isManager || (group.display_options.group_strength ?? false);
+
+  // Per-player scores are stripped server-side here — never passed to a
+  // non-true-manager's props at all, regardless of what the client does
+  // with them (matches the ratingWeight-stripping precedent elsewhere).
+  const visibleTeamStrength = canSeeGroupStrength
+    ? (teamStrength ?? []).map((ts) => (isTrueGroupManager ? ts : { ...ts, perPlayer: {} }))
+    : null;
 
   return (
     <main className="max-w-md mx-auto w-full px-4 pb-28 pt-5">
@@ -52,7 +65,8 @@ export default async function GamedayPage({ params }: { params: Promise<{ id: st
         roster={roster}
         myUserId={profile.id}
         isManager={isManager}
-        teamStrength={canSeeGroupStrength ? teamStrength ?? [] : null}
+        isTrueGroupManager={isTrueGroupManager}
+        teamStrength={visibleTeamStrength}
       />
     </main>
   );

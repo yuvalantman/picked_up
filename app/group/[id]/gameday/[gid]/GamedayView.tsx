@@ -28,6 +28,7 @@ import {
   removeFromGamedayTeam,
   removeFromWaitlist,
   removeGamedayTeams,
+  removeGuest,
   removeParticipant,
   removeRestriction,
   rerollGamedayTeams,
@@ -53,6 +54,7 @@ export function GamedayView({
   roster,
   myUserId,
   isManager,
+  isTrueGroupManager,
   teamStrength,
 }: {
   group: Group;
@@ -60,6 +62,11 @@ export function GamedayView({
   roster: Profile[];
   myUserId: string;
   isManager: boolean;
+  // Stricter than isManager: excludes a gameday-only creator who isn't also
+  // a true group manager (creator or promoted co-manager). Gates per-player
+  // scores only — there's no regular-member reveal toggle for those, unlike
+  // group strength.
+  isTrueGroupManager: boolean;
   // null = not allowed to see it (not a manager, and the group hasn't
   // turned display_options.group_strength on); [] = allowed but no teams yet.
   teamStrength: TeamStrength[] | null;
@@ -74,6 +81,10 @@ export function GamedayView({
   const [addingRestriction, setAddingRestriction] = useState(false);
   const [waitlistPopupPosition, setWaitlistPopupPosition] = useState<number | null>(null);
   const [splitMode, setSplitMode] = useState<GamedaySplitMode>("reserves");
+  // Manager's own choice to reveal per-player scores — off by default, and
+  // meaningless (never rendered) for anyone who isn't isTrueGroupManager,
+  // since the data itself was already stripped server-side for them.
+  const [showPlayerScores, setShowPlayerScores] = useState(false);
 
   async function run(fn: () => Promise<{ ok: boolean; error?: string }>) {
     setBusy(true);
@@ -267,6 +278,17 @@ export function GamedayView({
               {t("gamedayView.removeTeams")}
             </Button>
           )}
+
+          {isTrueGroupManager && teams.length > 0 && (
+            <label className="flex items-center gap-2 text-xs text-[var(--muted)]">
+              <input
+                type="checkbox"
+                checked={showPlayerScores}
+                onChange={(e) => setShowPlayerScores(e.target.checked)}
+              />
+              {t("gamedayView.showPlayerScores")}
+            </label>
+          )}
         </div>
       )}
 
@@ -276,6 +298,7 @@ export function GamedayView({
           gamedayId={gameday.id}
           myUserId={myUserId}
           isManager={isManager}
+          showPlayerScores={isTrueGroupManager && showPlayerScores}
           sport={group.sport}
           teamStrength={teamStrength}
           onChanged={() => router.refresh()}
@@ -318,11 +341,12 @@ export function GamedayView({
                 <button
                   onClick={() => {
                     if (p.kind === "member") run(() => removeParticipant(gameday.id, p.id));
+                    else run(() => removeGuest(gameday.id, p.id));
                   }}
                   className="text-[var(--muted)] hover:text-red-400 px-1 text-xs"
                   title={t("gamedayView.removeFromGamedayTitle")}
                 >
-                  {p.kind === "member" ? "✕" : ""}
+                  ✕
                 </button>
               )}
             </div>
@@ -418,6 +442,7 @@ function TeamsDisplay({
   gamedayId,
   myUserId,
   isManager,
+  showPlayerScores,
   sport,
   teamStrength,
   onChanged,
@@ -426,6 +451,10 @@ function TeamsDisplay({
   gamedayId: string;
   myUserId: string;
   isManager: boolean;
+  // Already gated to isTrueGroupManager by the caller — safe to render
+  // whenever true, since teamStrength itself was stripped server-side for
+  // anyone who isn't a true group manager (perPlayer comes back empty).
+  showPlayerScores: boolean;
   sport: SportId;
   teamStrength: TeamStrength[] | null;
   onChanged: () => void;
@@ -455,6 +484,9 @@ function TeamsDisplay({
                 <div key={`${m.kind}:${m.id}`} className="flex items-center gap-3">
                   <Avatar src={pPhoto(m)} name={pName(m)} size={32} />
                   <span className="flex-1 truncate text-sm">{pName(m)}</span>
+                  {showPlayerScores && strength?.perPlayer[m.id] != null && (
+                    <span className="text-xs font-semibold text-[var(--primary)]">{strength.perPlayer[m.id]}</span>
+                  )}
                   {pHeight(m) && <span className="text-xs text-[var(--muted)]">{formatHeight(pHeight(m))}</span>}
                   {m.kind === "guest" && <Badge>{t("gamedayView.guestBadge")}</Badge>}
                   {m.is_reserve && <Badge className="border-amber-500/50 text-amber-400">{t("gamedayView.reserveBadge")}</Badge>}
