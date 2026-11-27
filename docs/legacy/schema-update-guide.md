@@ -1,3 +1,5 @@
+> **Legacy document.** One-time guide for migrating the original tournament-model database to the groups schema (`supabase/migrations/0002_to_groups_multisport.sql`). Kept for reference; new installs only need `supabase/schema.sql`.
+
 # Updating your Supabase project to the multi-sport groups schema
 
 This walks through moving your **live** Supabase project (the one with your

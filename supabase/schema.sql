@@ -1,5 +1,5 @@
 -- =============================================================================
--- Hoops — full database schema, RLS, and helpers (multi-sport groups model).
+-- Picked Up — full database schema, RLS, and helpers (multi-sport groups model).
 -- Paste this whole file into the Supabase SQL editor (or run via the CLI).
 -- Safe to re-run: it drops/recreates policies and uses IF NOT EXISTS.
 --
