@@ -1,0 +1,60 @@
+{
+  "title": "Picked Up",
+  "slug": "picked-up",
+  "category": "Full-stack web application",
+  "ownership_type": "Type A - personal project",
+  "affiliation": null,
+  "team_context": "Solo project; implementation built with AI assistance (Claude Code).",
+  "tagline": "Run pickup-sports communities with anonymous peer ratings and balanced teams.",
+  "short_description": "A mobile-first app for recurring pickup sports groups. Members rate each other anonymously, managers open game days, and the app builds teams balanced across skills, height and gender.",
+  "long_description": "Picked Up manages persistent communities for basketball, soccer and volleyball. Players join by code, rate each other anonymously on sport-specific attributes, and see cards with an overall score, radar chart and, for basketball, an archetype. Managers open game days that members can self-join up to a cap, then generate teams with a multi-dimensional balancer that honors keep-apart and keep-together requests. Anonymity is enforced with Postgres row-level security and server-side aggregation. The app supports English and Hebrew and installs as a PWA.",
+  "problem_statement": "Casual sports groups struggle with uneven teams, disputes about player quality, and manual roster organization.",
+  "my_role": "Product owner and lead; built with AI assistance",
+  "my_confirmed_contributions": [
+    "Defined the product, requirements and feature direction",
+    "Directed the evolution from a single basketball tournament to multi-sport communities with game days"
+  ],
+  "project_technical_highlights": [
+    "Anonymous ratings enforced by row-level security and server-side aggregation",
+    "Config-driven multi-sport rating model (lib/sports.ts)",
+    "Multi-dimensional team balancer: variance minimization, swap local search, jittered restarts, restriction penalties",
+    "Race-safe self-join with a locking SQL function",
+    "Owner and co-manager roles, per-member rating weights",
+    "English and Hebrew localization"
+  ],
+  "my_technical_highlights": [],
+  "technologies": [
+    "Next.js 15",
+    "React 19",
+    "TypeScript",
+    "Tailwind CSS v4",
+    "Framer Motion",
+    "Supabase (Postgres, Auth, Storage, RLS)",
+    "Vercel",
+    "GitHub Actions"
+  ],
+  "project_results": [
+    "Offline checks for balancing, bracket and archetype logic pass (npm run test:balance)",
+    "Type-check passes (tsc --noEmit)"
+  ],
+  "my_verified_achievements": [],
+  "technical_challenges": [
+    "Keeping ratings anonymous even from managers while still computing aggregates",
+    "Balancing teams across many dimensions with restrictions",
+    "Preventing over-capacity joins under concurrent requests"
+  ],
+  "github_url": "https://github.com/yuvalantman/basketball_tournament",
+  "demo_url": null,
+  "thumbnail": null,
+  "visual_assets": [],
+  "status": "Working application, used by a small community",
+  "publication_restrictions": [
+    "Screenshots must use test data, not real members' names, photos or ratings"
+  ],
+  "requires_confirmation": [
+    "Which parts you personally implemented versus directed (my_technical_highlights is empty on purpose)",
+    "Real usage numbers (groups, members, game days) if you want to cite them",
+    "Public demo URL, if any",
+    "GitHub URL after the rename"
+  ]
+}
